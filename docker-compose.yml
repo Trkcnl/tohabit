@@ -1,0 +1,39 @@
+services:
+  # 1. The Database Service
+  postgres:
+    image: postgres:17
+    container_name: tohabitdb
+    restart: always
+    env_file:
+      - .env
+    ports:
+      - "5432:5432" # CHANGED: Postgres standard port
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. The Next.js Application Service
+  app:
+    container_name: tohabit-web
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      # CRITICAL: Inside Docker, "localhost" refers to the container itself.
+      # We must point it to the 'postgres' service name defined above.
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

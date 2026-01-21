@@ -1,0 +1,205 @@
+// This is your database connection configuration.
+// You can change 'sqlite' to 'postgresql' when you deploy to production.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// --------------------------------------
+// Enums
+// --------------------------------------
+
+enum TransactionSource {
+  QUEST
+  REWARD
+  ADMIN_BONUS
+  SIGNUP_BONUS
+  PENALTY
+}
+
+enum SkillCategory {
+  LEARNING
+  HEALTH
+  PHYSICAL
+  CREATIVITY
+  CHORES
+  SOCIAL
+}
+
+enum QuestState {
+  ACTIVE
+  COMPLETED
+  FAILED
+  ABORTED
+}
+
+enum Recurrence {
+  NONE
+  DAILY
+  WEEKLY
+}
+
+// --------------------------------------
+// Models
+// --------------------------------------
+
+model User {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  password  String    // Hash this! Do not store plain text.
+  salt      String    // To hash the password
+  name      String?
+  birthdate DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  // Relationship: One User has One Player profile
+  player Player?
+}
+
+model Player {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Game Stats
+  globalExperience Int       @default(0)
+  balance          Int       @default(50) // Coins available to spend
+  currentStreak    Int       @default(0)
+  longestStreak    Int       @default(0)
+  lastActivityDate DateTime? // Used to calculate if streak is broken
+
+  // Relationships
+  skills         PlayerSkill[] // Detailed breakdown of XP per category
+  createdQuests  Quest[] // Quests defined by this player
+  questLogs      QuestLog[] // History of quests attempted/completed
+  createdRewards Reward[] // Rewards defined by this player
+  purchases      Purchase[] // History of items bought
+  transactions   Transaction[] // History of transactions
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Transaction {
+  id       String @id @default(cuid())
+  playerId String
+  player   Player @relation(fields: [playerId], references: [id])
+
+  amount      Int // Positive for earning, Negative for spending
+  description String // "Completed Quest: Gym" or "Bought Reward: Cheat Meal"
+  sourceType  String // "QUEST", "REWARD", "ADMIN_BONUS"
+  sourceId    String? // ID of the QuestLog or Reward
+
+  createdAt DateTime @default(now())
+}
+
+// This solves the "JSON array" problem. 
+// It allows you to easily query: "Get me all players with > 500 XP in Health"
+model PlayerSkill {
+  id String @id @default(cuid())
+
+  category   SkillCategory
+  experience Int           @default(0)
+
+  // Relationship back to Player
+  playerId String
+  player   Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  // Constraint: A player can only have one entry per category
+  @@unique([playerId, category])
+}
+
+model Quest {
+  id String @id @default(cuid())
+
+  // The Blueprint details
+  name              String
+  description       String?
+  category          SkillCategory // Primary category
+  secondaryCategory SkillCategory? // Optional secondary
+
+  // Rewards for this specific quest blueprint
+  experienceReward Int
+  coinReward       Int
+
+  recurrence Recurrence @default(NONE)
+  isActive   Boolean    @default(true) // Start as active, set to false to "archive"
+
+  // Ownership
+  creatorId String
+  creator   Player @relation(fields: [creatorId], references: [id])
+
+  // History of this quest being performed
+  logs QuestLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Formerly "Activity" - Represents an instance of a player DOING a quest
+model QuestLog {
+  id String @id @default(cuid())
+
+  // Relationships
+  questId  String
+  quest    Quest  @relation(fields: [questId], references: [id])
+  playerId String
+  player   Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  // Timing
+  claimedAt       DateTime  @default(now())
+  deadline        DateTime? 
+  completedAt     DateTime? 
+
+  // Recurrent
+  lastGeneratedAt DateTime? @default(now())
+  nextResetAt     DateTime? 
+  completedCount  Int?
+
+  state QuestState @default(ACTIVE)
+
+  // SNAPSHOTS: We store these here so if the original Quest 
+  // changes its rewards later, this historical record remains accurate.
+  snapshotExperienceReward Int
+  snapshotCoinReward       Int
+
+
+  @@index([playerId]) // Makes looking up player history fast
+  @@index([playerId, nextResetAt])
+}
+
+model Reward {
+  id            String  @id @default(cuid())
+  name          String
+  description   String?
+  price         Int
+  requiredLevel Int     @default(1)
+
+  isActive Boolean @default(true) // Soft delete
+
+  creatorId String
+  creator   Player @relation(fields: [creatorId], references: [id])
+
+  purchases Purchase[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Purchase {
+  id String @id @default(cuid())
+
+  playerId String
+  player   Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  rewardId String // If the reward is deleted, we keep this null but keep the snapshot data
+  reward   Reward @relation(fields: [rewardId], references: [id])
+
+  snapshotCost Int
+
+  purchasedAt DateTime @default(now())
+}
